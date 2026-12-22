@@ -63,6 +63,12 @@ func ManageNodes() auth.Ability[User] {
 	}
 }
 
+func ManageProfiles() auth.Ability[User] {
+	return func(_ context.Context, user *User) error {
+		return auth.Allow(user.Role == RolePlatformOwner || user.Role == RoleSuperAdmin || user.Role == RoleOperationsAdmin)
+	}
+}
+
 var _ auth.Authenticatable = User{}
 
 func (u User) AuthIdentifier() string {

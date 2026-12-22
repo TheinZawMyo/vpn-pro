@@ -18,4 +18,7 @@ var All = []db.Migration{
 	{Name: "2026_12_22_000002_add_account_preferences_to_users_table", Run: addAccountPreferencesToUsersTable},
 	{Name: "2026_12_22_000003_add_profile_limits_to_plans_and_subscriptions", Run: addProfileLimitsToPlansAndSubscriptions},
 	{Name: "2026_12_22_000004_add_subscription_lifecycle_entitlements", Run: addSubscriptionLifecycleEntitlements},
+	{Name: "2026_12_22_000005_add_profile_lifecycle_and_limit_requests", Run: addProfileLifecycleAndLimitRequests},
+	{Name: "2026_12_22_000006_create_vpn_nodes_table", Run: createVPNNodesTable},
+	{Name: "2026_12_22_000007_create_payments_table", Run: createPaymentsTable},
 }

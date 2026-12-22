@@ -1,46 +1,95 @@
-import { Form, Head, Link } from '@inertiajs/react';
+import { Form, Link } from '@inertiajs/react';
+import AdminLayout from '../../layouts/AdminLayout';
 
 interface User { name: string; email: string }
-interface Props { user: User }
-
-const nav = [
-    { label: 'Overview', icon: '◫', active: true },
-    { label: 'Customers', icon: '♙' },
-    { label: 'Packages', icon: '◇' },
-    { label: 'Subscriptions', icon: '↻' },
-    { label: 'Access keys', icon: '⌘' },
-];
-
-export default function Dashboard({ user }: Props) {
-    return (
-        <div className="min-h-screen bg-[#f6f7f9] text-slate-900">
-            <Head title="Overview · Outline Admin" />
-            <aside className="fixed inset-y-0 left-0 z-10 hidden w-[248px] flex-col border-r border-slate-200 bg-white lg:flex">
-                <div className="flex h-[76px] items-center gap-3 border-b border-slate-100 px-6">
-                    <div className="grid size-9 place-items-center rounded-xl bg-emerald-700 font-bold text-white">O</div>
-                    <div><p className="text-sm font-semibold">Outline Admin</p><p className="text-[11px] text-slate-400">VPN operations</p></div>
-                </div>
-                <div className="px-4 pt-7"><p className="mb-3 px-3 text-[10px] font-semibold uppercase tracking-[.16em] text-slate-400">Workspace</p>
-                    <nav className="space-y-1">{nav.map(item => <Link key={item.label} href={item.label === 'Subscriptions' ? '/admin/subscriptions' : item.label === 'Packages' ? '/admin/plans' : '/admin'} className={`flex h-10 items-center gap-3 rounded-lg px-3 text-sm ${item.active ? 'bg-emerald-50 font-medium text-emerald-800' : 'text-slate-500 hover:bg-slate-50'}`}><span className="w-4 text-center text-base">{item.icon}</span>{item.label}{item.label !== 'Overview' && <span className="ml-auto rounded bg-slate-100 px-1.5 py-0.5 text-[9px] text-slate-400">{item.label === 'Subscriptions' || item.label === 'Packages' ? 'Open' : 'Soon'}</span>}</Link>)}</nav>
-                </div>
-                <div className="mt-auto border-t border-slate-100 p-4">
-                    <div className="mb-3 flex items-center gap-3 px-2"><div className="grid size-9 place-items-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600">{user.name.slice(0, 1).toUpperCase()}</div><div className="min-w-0"><p className="truncate text-xs font-semibold">{user.name}</p><p className="truncate text-[10px] text-slate-400">{user.email}</p></div></div>
-                    <Form action="/logout" method="post"><button className="w-full rounded-lg px-3 py-2 text-left text-xs text-slate-500 hover:bg-slate-50">↪ &nbsp;Sign out</button></Form>
-                </div>
-            </aside>
-            <div className="lg:pl-[248px]">
-                <header className="flex h-[76px] items-center justify-between border-b border-slate-200 bg-white px-5 sm:px-9"><div><p className="text-xs text-slate-400">Workspace / Overview</p><h1 className="mt-0.5 text-lg font-semibold tracking-tight">Dashboard</h1></div><div className="flex items-center gap-3"><span className="hidden rounded-full border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] font-medium text-amber-700 sm:inline-flex">● &nbsp;Setup required</span><Form action="/logout" method="post"><button className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-medium text-slate-600 hover:bg-slate-50 lg:hidden">Sign out</button></Form><div className="grid size-9 place-items-center rounded-full bg-slate-100 text-xs font-semibold">{user.name.slice(0, 1).toUpperCase()}</div></div></header>
-                <main className="mx-auto max-w-[1440px] p-5 sm:p-9">
-                    <div className="mb-7 flex flex-wrap items-end justify-between gap-3"><div><h2 className="text-[26px] font-semibold tracking-tight">Good to see you, {user.name.split(' ')[0]}</h2><p className="mt-1 text-sm text-slate-500">Here’s what’s happening with your VPN service.</p></div><button disabled className="cursor-not-allowed rounded-lg bg-emerald-700 px-4 py-2.5 text-xs font-medium text-white opacity-50">＋ Create access key</button></div>
-                    <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{[['Total customers', '—', 'Customer records'], ['Active subscriptions', '—', 'Current plans'], ['Active access keys', '—', 'Connected keys'], ['Revenue this month', '—', 'Sales overview']].map(([title, value, hint]) => <section key={title} className="rounded-xl border border-slate-200 bg-white p-5"><div className="flex items-center justify-between"><p className="text-xs font-medium text-slate-500">{title}</p><span className="text-slate-300">↗</span></div><p className="mt-4 text-[28px] font-semibold tracking-tight">{value}</p><p className="mt-1 text-[11px] text-slate-400">{hint}</p></section>)}</div>
-                    <section className="rounded-xl border border-slate-200 bg-white">
-                        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4"><div><h3 className="text-sm font-semibold">Monthly revenue</h3><p className="mt-1 text-[11px] text-slate-400">Revenue reporting will appear when sales are recorded.</p></div><button className="rounded-md border border-slate-200 px-2.5 py-1.5 text-[10px] text-slate-500">Last 12 months⌄</button></div>
-                        <div className="grid min-h-[260px] place-items-center px-5 py-10"><div className="text-center"><div className="mx-auto mb-3 grid size-11 place-items-center rounded-full bg-slate-50 text-slate-400">⌁</div><p className="text-sm font-medium text-slate-700">No sales data yet</p><p className="mt-1 max-w-xs text-xs leading-5 text-slate-400">Once subscriptions and payments are connected, monthly revenue trends will show here.</p></div></div>
-                    </section>
-                    <section className="mt-5 rounded-xl border border-slate-200 bg-white"><div className="flex items-center justify-between border-b border-slate-100 px-5 py-4"><div><h3 className="text-sm font-semibold">Recent customers</h3><p className="mt-1 text-[11px] text-slate-400">A quick look at your latest accounts</p></div><button disabled className="text-xs font-medium text-emerald-700 opacity-50">View all →</button></div><div className="grid min-h-[124px] place-items-center text-xs text-slate-400">No customers added yet</div></section>
-                    <p className="mt-6 text-center text-[10px] text-slate-400">Connect an Outline server and add your first customer to get started.</p>
-                </main>
-            </div>
-        </div>
-    );
+interface MonthlyMetric { month: string; label: string; value: number }
+interface NamedMetric { name: string; value: number }
+interface CapacityMetric { region: string; allocated: number; capacity: number; nodes: number }
+interface RecentCustomer { id: number; name: string; email: string; created_at: string }
+interface Overview {
+    total_customers: number;
+    active_subscribers: number;
+    new_subscriptions: number;
+    renewals: number;
+    expiring_subscriptions: number;
+    cancellations_last_30_days: number;
+    mrr: number;
+    active_profiles: number;
+    pending_profiles: number;
+    revoked_profiles: number;
+    online_nodes: number;
+    degraded_nodes: number;
+    offline_nodes: number;
+    maintenance_nodes: number;
+    allocated_capacity: number;
+    total_capacity: number;
+    pending_payments: number;
+    failed_payments: number;
+    refunds: number;
+    open_tickets: number | null;
+    traffic_available: boolean;
+    customers_by_month: MonthlyMetric[];
+    subscriptions_by_month: MonthlyMetric[];
+    cancellations_by_month: MonthlyMetric[];
+    revenue_by_month: MonthlyMetric[];
+    revenue_by_plan: NamedMetric[];
+    revenue_by_period: NamedMetric[];
+    capacity_by_region: CapacityMetric[];
+    recent_customers: RecentCustomer[];
 }
+interface Props { user: User; overview: Overview }
+
+export default function Dashboard({ user, overview }: Props) {
+    return <AdminLayout title="Dashboard" section="Overview" user={user}>
+                <div><h2 className="text-[26px] font-semibold tracking-tight">Good to see you, {user.name.split(' ')[0]}</h2><p className="mt-1 text-sm text-slate-500">Current service and payment overview, updated when this page loads.</p></div>
+                <p className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-xs text-amber-800">Node health is operator-managed until heartbeat monitoring is connected.</p>
+                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                    <KPI title="Total customers" value={number(overview.total_customers)} detail="Registered customer records" />
+                    <KPI title="Active subscribers" value={number(overview.active_subscribers)} detail={`${overview.expiring_subscriptions} expire within 7 days`} href="/admin/subscriptions" />
+                    <KPI title="Monthly recurring revenue" value={money(overview.mrr)} detail="Active subscription amount ÷ term months" />
+                    <KPI title="Payment review queue" value={number(overview.pending_payments)} detail={`${overview.failed_payments} failed · ${overview.refunds} refunded`} href="/admin/payments" />
+                </div>
+                <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                    <KPI title="New subscriptions · this month" value={number(overview.new_subscriptions)} detail={`${overview.renewals} repeat-customer payments approved this month`} href="/admin/subscriptions" />
+                    <KPI title="Profile states" value={`${overview.active_profiles} active`} detail={`${overview.pending_profiles} pending · ${overview.revoked_profiles} revoked`} href="/admin/profiles" />
+                    <KPI title="VPN nodes" value={`${overview.online_nodes} healthy`} detail={`${overview.degraded_nodes} degraded · ${overview.offline_nodes} offline · ${overview.maintenance_nodes} draining/maintenance`} href="/admin/nodes" />
+                    <KPI title="Allocated node capacity" value={`${number(overview.allocated_capacity)} / ${number(overview.total_capacity)}`} detail="Reserved profiles across configured nodes" href="/admin/nodes" />
+                </div>
+                <div className="grid gap-5 xl:grid-cols-2">
+                    <Chart title="New customers" subtitle="Monthly registrations · last 12 months" data={overview.customers_by_month} color="bg-emerald-600" />
+                    <Chart title="Verified MMK revenue" subtitle="Approved manual payments · last 12 months" data={overview.revenue_by_month} color="bg-blue-600" format={money} />
+                    <CompareChart title="Subscription activity" subtitle="Created subscriptions and cancellations by month" first={{ label: 'Created', data: overview.subscriptions_by_month, color: 'bg-emerald-600' }} second={{ label: 'Cancelled', data: overview.cancellations_by_month, color: 'bg-rose-500' }} />
+                    <section className="rounded-xl border border-slate-200 bg-white p-5"><h3 className="text-sm font-semibold">Node capacity by region</h3><p className="mt-1 text-xs text-slate-400">Allocated profile slots against configured capacity</p>{overview.capacity_by_region.length === 0 ? <Empty>No node capacity has been configured.</Empty> : <div className="mt-5 space-y-4">{overview.capacity_by_region.map(item => <div key={item.region}><div className="mb-1 flex justify-between text-xs"><span className="font-medium">{item.region} <span className="font-normal text-slate-400">· {item.nodes} nodes</span></span><span className="text-slate-500">{item.allocated} / {item.capacity}</span></div><div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-600" style={{ width: `${item.capacity ? Math.min(100, item.allocated / item.capacity * 100) : 0}%` }} /></div></div>)}</div>}</section>
+                </div>
+                <div className="grid gap-5 xl:grid-cols-2">
+                    <NamedChart title="Verified revenue by plan" data={overview.revenue_by_plan} format={money} />
+                    <NamedChart title="Verified revenue by billing period" data={overview.revenue_by_period} format={money} />
+                </div>
+                <section className="overflow-hidden rounded-xl border border-slate-200 bg-white"><div className="flex items-center justify-between border-b border-slate-100 px-5 py-4"><div><h3 className="text-sm font-semibold">Recent customers</h3><p className="mt-1 text-[11px] text-slate-400">Latest registered accounts</p></div><span className="text-xs text-slate-400">Showing {overview.recent_customers.length}</span></div>{overview.recent_customers.length === 0 ? <Empty>No customers have registered yet.</Empty> : <div className="divide-y divide-slate-100">{overview.recent_customers.map(customer => <div key={customer.id} className="flex flex-wrap items-center justify-between gap-2 px-5 py-3"><div><p className="text-xs font-semibold">{customer.name}</p><p className="mt-1 text-[11px] text-slate-500">{customer.email}</p></div><p className="text-[11px] text-slate-400">Joined {new Date(customer.created_at).toLocaleDateString()}</p></div>)}</div>}</section>
+                <p className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs leading-5 text-slate-500">Traffic in/out, node heartbeats and incidents, support tickets, reseller attribution, and historical active-subscriber snapshots are not connected yet, so they are omitted from these charts.</p>
+    </AdminLayout>;
+}
+
+function KPI({ title, value, detail, href }: { title: string; value: string; detail: string; href?: string }) {
+    const content = <><p className="text-xs font-medium text-slate-500">{title}</p><p className="mt-4 truncate text-2xl font-semibold tracking-tight">{value}</p><p className="mt-2 text-[11px] leading-4 text-slate-500">{detail}</p></>;
+    return href ? <Link href={href} className="rounded-xl border border-slate-200 bg-white p-5 transition hover:border-emerald-300">{content}</Link> : <section className="rounded-xl border border-slate-200 bg-white p-5">{content}</section>;
+}
+
+function Chart({ title, subtitle, data, color, format = number }: { title: string; subtitle: string; data: MonthlyMetric[]; color: string; format?: (value: number) => string }) {
+    const max = Math.max(...data.map(item => item.value), 1);
+    return <section className="rounded-xl border border-slate-200 bg-white p-5"><h3 className="text-sm font-semibold">{title}</h3><p className="mt-1 text-xs text-slate-400">{subtitle}</p>{data.every(item => item.value === 0) ? <Empty>No records in this period.</Empty> : <div className="mt-5 grid h-48 grid-cols-12 items-end gap-2">{data.map(item => <div key={item.month} className="flex h-full min-w-0 flex-col items-center justify-end gap-2" title={`${item.label}: ${format(item.value)}`}><span className="hidden text-[9px] text-slate-500 sm:block">{item.value ? format(item.value) : ''}</span><div className={`w-full rounded-t ${color}`} style={{ height: `${Math.max(item.value > 0 ? 3 : 0, item.value / max * 100)}%` }} /><span className="text-[9px] text-slate-400">{item.label}</span></div>)}</div>}</section>;
+}
+
+function CompareChart({ title, subtitle, first, second }: { title: string; subtitle: string; first: { label: string; data: MonthlyMetric[]; color: string }; second: { label: string; data: MonthlyMetric[]; color: string } }) {
+    const max = Math.max(...first.data.map(item => item.value), ...second.data.map(item => item.value), 1);
+    return <section className="rounded-xl border border-slate-200 bg-white p-5"><div className="flex flex-wrap items-start justify-between gap-3"><div><h3 className="text-sm font-semibold">{title}</h3><p className="mt-1 text-xs text-slate-400">{subtitle}</p></div><div className="flex gap-3 text-[10px] text-slate-500"><span><i className={`mr-1 inline-block size-2 rounded-full ${first.color}`} />{first.label}</span><span><i className={`mr-1 inline-block size-2 rounded-full ${second.color}`} />{second.label}</span></div></div>{first.data.every(item => item.value === 0) && second.data.every(item => item.value === 0) ? <Empty>No records in this period.</Empty> : <div className="mt-5 grid h-48 grid-cols-12 items-end gap-2">{first.data.map((item, index) => <div key={item.month} className="flex h-full min-w-0 flex-col items-center justify-end gap-2"><div className="flex h-full w-full items-end justify-center gap-0.5"><div title={`${first.label}: ${item.value}`} className={`w-1/2 rounded-t ${first.color}`} style={{ height: `${Math.max(item.value ? 3 : 0, item.value / max * 100)}%` }} /><div title={`${second.label}: ${second.data[index]?.value ?? 0}`} className={`w-1/2 rounded-t ${second.color}`} style={{ height: `${Math.max(second.data[index]?.value ? 3 : 0, (second.data[index]?.value ?? 0) / max * 100)}%` }} /></div><span className="text-[9px] text-slate-400">{item.label}</span></div>)}</div>}</section>;
+}
+
+function NamedChart({ title, data, format = number }: { title: string; data: NamedMetric[]; format?: (value: number) => string }) {
+    const max = Math.max(...data.map(item => item.value), 1);
+    return <section className="rounded-xl border border-slate-200 bg-white p-5"><h3 className="text-sm font-semibold">{title}</h3>{data.length === 0 ? <Empty>No approved payments recorded.</Empty> : <div className="mt-5 space-y-4">{data.map(item => <div key={item.name}><div className="mb-1 flex justify-between gap-3 text-xs"><span className="truncate font-medium">{item.name}</span><span className="shrink-0 text-slate-500">{format(item.value)}</span></div><div className="h-2 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-blue-600" style={{ width: `${Math.max(2, item.value / max * 100)}%` }} /></div></div>)}</div>}</section>;
+}
+
+function Empty({ children }: { children: string }) { return <p className="mt-5 rounded-lg bg-slate-50 px-4 py-7 text-center text-xs text-slate-400">{children}</p>; }
+function number(value: number) { return new Intl.NumberFormat().format(value); }
+function money(value: number) { return `${new Intl.NumberFormat().format(value)} MMK`; }

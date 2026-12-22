@@ -22,14 +22,16 @@ var All = []laravel.Seeder{
 
 func plans(ctx context.Context) error {
 	defaults := []models.SubscriptionPlan{
-		{Name: "1 month", DurationMonths: 1, MaxProfiles: 3, Amount: 5000, Currency: "MMK", IsActive: true},
-		{Name: "3 months", DurationMonths: 3, MaxProfiles: 3, Amount: 13000, Currency: "MMK", IsActive: true},
-		{Name: "6 months", DurationMonths: 6, MaxProfiles: 3, Amount: 25000, Currency: "MMK", IsActive: true},
+		{Name: "1 month", BillingPeriod: models.BillingMonthly, DurationMonths: 1, MaxProfiles: 3, Amount: 5000, Currency: "MMK", IsActive: true},
+		{Name: "3 months", BillingPeriod: models.BillingQuarterly, DurationMonths: 3, MaxProfiles: 3, Amount: 13000, Currency: "MMK", IsActive: true},
+		{Name: "6 months", BillingPeriod: models.BillingSemiannual, DurationMonths: 6, MaxProfiles: 3, Amount: 25000, Currency: "MMK", IsActive: true},
+		{Name: "12 months", BillingPeriod: models.BillingAnnual, DurationMonths: 12, MaxProfiles: 5, Amount: 45000, Currency: "MMK", IsActive: true},
 	}
 	for _, plan := range defaults {
+		plan.Entitlements = db.JSON[models.PlanEntitlements]{V: models.DefaultPlanEntitlements()}
 		if _, _, err := model.FirstOrCreate[models.SubscriptionPlan](ctx,
 			db.Values{"name": plan.Name, "duration_months": plan.DurationMonths},
-			db.Values{"amount": plan.Amount, "currency": plan.Currency, "is_active": plan.IsActive, "max_profiles": plan.MaxProfiles},
+			db.Values{"amount": plan.Amount, "currency": plan.Currency, "is_active": plan.IsActive, "max_profiles": plan.MaxProfiles, "billing_period": plan.BillingPeriod, "entitlements": plan.Entitlements},
 		); err != nil {
 			return fmt.Errorf("seed subscription plan %q: %w", plan.Name, err)
 		}

@@ -35,6 +35,9 @@ func addSubscriptionLifecycleEntitlements(ctx context.Context) error {
 	}
 	for i := range plans {
 		plans[i].BillingPeriod = periodForDuration(plans[i].DurationMonths)
+		if len(plans[i].Entitlements.V.AllowedProtocols) == 0 {
+			plans[i].Entitlements.V = models.DefaultPlanEntitlements()
+		}
 		if err := model.Save(ctx, &plans[i]); err != nil {
 			return err
 		}
