@@ -120,7 +120,7 @@ func Submit(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	plan, err := model.Query[models.SubscriptionPlan]().WhereEq("id", form.PlanID).WhereEq("is_active", true).First(r)
+	plan, err := model.Query[models.SubscriptionPlan]().WhereEq("id", form.PlanID).WhereEq("is_active", true).WhereEq("is_visible", true).First(r)
 	if err != nil {
 		return web.Fail(err)
 	}

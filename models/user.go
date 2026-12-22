@@ -20,6 +20,9 @@ type User struct {
 	TermsAcceptedAt            *time.Time `json:"terms_accepted_at"`
 	PrivacyAcceptedAt          *time.Time `json:"privacy_accepted_at"`
 	AccountDeletionRequestedAt *time.Time `json:"account_deletion_requested_at"`
+	SuspendedAt                *time.Time `json:"suspended_at"`
+	SuspensionReason           *string    `json:"-"`
+	SuspendedBy                *int64     `json:"-"`
 	Password                   string     `json:"-"`
 	RememberToken              *string    `json:"-"`
 	CreatedAt                  time.Time  `json:"created_at"`
@@ -66,6 +69,12 @@ func ManageNodes() auth.Ability[User] {
 func ManageProfiles() auth.Ability[User] {
 	return func(_ context.Context, user *User) error {
 		return auth.Allow(user.Role == RolePlatformOwner || user.Role == RoleSuperAdmin || user.Role == RoleOperationsAdmin)
+	}
+}
+
+func ManageCustomers() auth.Ability[User] {
+	return func(_ context.Context, user *User) error {
+		return auth.Allow(user.Role == RolePlatformOwner || user.Role == RoleSuperAdmin || user.Role == RoleOperationsAdmin || user.Role == RoleSupportAgent)
 	}
 }
 

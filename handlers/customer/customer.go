@@ -65,7 +65,7 @@ func Dashboard(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	plans, err := model.Query[models.SubscriptionPlan]().WhereEq("is_active", true).OrderBy("duration_months").Get(r)
+	plans, err := model.Query[models.SubscriptionPlan]().WhereEq("is_active", true).WhereEq("is_visible", true).OrderBy("duration_months").Get(r)
 	if err != nil {
 		return web.Fail(err)
 	}

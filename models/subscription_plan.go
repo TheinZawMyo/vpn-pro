@@ -11,6 +11,7 @@ type SubscriptionPlan struct {
 	model.Model
 	ID              int64                     `json:"id"`
 	Name            string                    `json:"name"`
+	Description     string                    `json:"description"`
 	BillingPeriod   BillingPeriod             `json:"billing_period"`
 	DurationMonths  int64                     `json:"duration_months"`
 	MaxProfiles     int64                     `json:"max_profiles"`
@@ -19,6 +20,9 @@ type SubscriptionPlan struct {
 	Amount          int64                     `json:"amount"`
 	Currency        string                    `json:"currency"`
 	IsActive        bool                      `json:"is_active"`
+	IsVisible       bool                      `json:"is_visible"`
+	EffectiveAt     *time.Time                `json:"effective_at"`
+	Version         int64                     `json:"version"`
 	CreatedAt       time.Time                 `json:"created_at"`
 	UpdatedAt       time.Time                 `json:"updated_at"`
 }

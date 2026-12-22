@@ -13,7 +13,7 @@ type Customer struct {
 	Name      string    `json:"name"`
 	Email     string    `json:"email"`
 	Phone     *string   `json:"phone"`
-	Notes     *string   `json:"notes"`
+	Notes     *string   `json:"-"`
 	CreatedAt time.Time `json:"created_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	User      *User     `json:"user,omitzero" model:"belongs_to"`

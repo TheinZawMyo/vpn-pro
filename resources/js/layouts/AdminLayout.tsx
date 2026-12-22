@@ -8,6 +8,7 @@ const navigation = [
     { label: 'Overview', href: '/admin', icon: '◫' },
     { label: 'Packages', href: '/admin/plans', icon: '◇' },
     { label: 'Subscriptions', href: '/admin/subscriptions', icon: '↻' },
+    { label: 'Customers', href: '/admin/customers', icon: '◎' },
     { label: 'VPN profiles', href: '/admin/profiles', icon: '⌘' },
     { label: 'Profile limit requests', href: '/admin/profile-limit-requests', icon: '⇧' },
     { label: 'VPN nodes', href: '/admin/nodes', icon: '⌖' },

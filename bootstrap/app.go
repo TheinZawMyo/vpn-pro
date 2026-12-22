@@ -23,6 +23,7 @@ import (
 
 func Options() laravel.Options {
 	return laravel.Options{
+		Users: []laravel.UserProvider{laravel.Users[models.User](models.Users{})},
 		Routes: laravel.Routes{
 			Web:      routes.Web,
 			API:      routes.API,

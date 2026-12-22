@@ -24,6 +24,30 @@ type ConfirmPassword struct {
 	Password string `json:"password"`
 }
 
+type LocalePreference struct {
+	Locale string `json:"locale"`
+}
+
+func (f *LocalePreference) Rules() validation.Rules {
+	return validation.For(f, rule.Field(&f.Locale, rule.Required, rule.In("en", "my")))
+}
+
+func SetLocale(r *web.Request) *web.Response {
+	user := models.CurrentUser(r)
+	if user.Role != models.RoleCustomer {
+		return web.Abort(404)
+	}
+	f, err := r.Validate[LocalePreference]()
+	if err != nil {
+		return web.Fail(err)
+	}
+	user.Locale = f.Locale
+	if err := model.Save(r, user); err != nil {
+		return web.Fail(err)
+	}
+	return web.RedirectRoute("dashboard")
+}
+
 func (f *ConfirmPassword) Rules() validation.Rules {
 	return validation.For(f, rule.Field(&f.Password, rule.Required, auth.CurrentPassword))
 }

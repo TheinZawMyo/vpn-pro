@@ -11,6 +11,7 @@ import (
 
 	"app/handlers/account"
 	"app/handlers/customer"
+	"app/handlers/customers"
 	"app/handlers/dashboard"
 	"app/handlers/nodes"
 	"app/handlers/passwords"
@@ -25,6 +26,7 @@ import (
 
 func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/", welcome.Show).Name("home")
+	route.Post("/locale", welcome.SetLocale).Name("locale.set")
 	route.Get("/login", sessions.Create).Name("login")
 	route.Post("/login", sessions.Store).Name("login.store")
 	route.Get("/register", registrations.Create).Name("register")
@@ -51,6 +53,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 	route.Post("/payments/{payment}/refund", payments.RefundRequest).Middleware(auth.Authenticate{}).Name("payments.refund.store")
 	route.Get("/account/settings", account.Edit).Middleware(auth.Authenticate{}).Name("account.edit")
 	route.Put("/account/settings", account.Update).Middleware(auth.Authenticate{}).Name("account.update")
+	route.Post("/account/locale", account.SetLocale).Middleware(auth.Authenticate{}).Name("account.locale")
 	route.Get("/account/export", account.Export).Middleware(auth.Authenticate{}).Name("account.export")
 	route.Post("/account/deletion-request", account.RequestDeletion).Middleware(auth.Authenticate{}).Name("account.deletion-request")
 	route.Post("/account/sessions/logout-others", account.LogoutOtherDevices).Middleware(auth.Authenticate{}).Name("account.sessions.logout-others")
@@ -58,8 +61,16 @@ func Web(route *routing.Router, cfg *config.Config) {
 	admin := route.Prefix("/admin").Name("admin.").Middleware(auth.Authenticate{})
 	admin.Get("/", dashboard.Show).Name("dashboard")
 	admin.Get("/subscriptions", subscriptions.Index).Name("subscriptions.index")
-	admin.Put("/subscriptions/{subscription}", subscriptions.Update).Name("subscriptions.update")
+	admin.Post("/subscriptions/manual", subscriptions.Manual).Name("subscriptions.manual")
+	admin.Put("/subscriptions/{subscription}", subscriptions.Action).Name("subscriptions.update")
+	admin.Post("/subscriptions/bulk", subscriptions.Bulk).Name("subscriptions.bulk")
 	admin.Delete("/subscriptions/{subscription}", subscriptions.Destroy).Name("subscriptions.destroy")
+	admin.Get("/customers", customers.Index).Name("customers.index")
+	admin.Get("/customers/{customer}", customers.Show).Name("customers.show")
+	admin.Post("/customers/{customer}/suspension", customers.Suspension).Name("customers.suspension")
+	admin.Post("/customers/{customer}/sessions/revoke", customers.RevokeSessions).Name("customers.sessions.revoke")
+	admin.Post("/customers/{customer}/notes", customers.AddNote).Name("customers.notes")
+	admin.Get("/customers/{customer}/export", customers.Export).Name("customers.export")
 	admin.Get("/plans", plans.Index).Name("plans.index")
 	admin.Post("/plans", plans.Store).Name("plans.store")
 	admin.Put("/plans/{plan}", plans.Update).Name("plans.update")

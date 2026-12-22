@@ -3,6 +3,7 @@ package plans
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"go.laravel.com/auth"
 	"go.laravel.com/db"
@@ -17,6 +18,7 @@ import (
 
 type PlanForm struct {
 	Name               string `json:"name"`
+	Description        string `json:"description"`
 	BillingPeriod      string `json:"billing_period"`
 	MaxProfiles        int64  `json:"max_profiles"`
 	GracePeriodDays    int64  `json:"grace_period_days"`
@@ -29,11 +31,13 @@ type PlanForm struct {
 	ResellerEligible   bool   `json:"reseller_eligible"`
 	Amount             int64  `json:"amount"`
 	IsActive           bool   `json:"is_active"`
+	IsVisible          bool   `json:"is_visible"`
 }
 
 func (f *PlanForm) Rules() validation.Rules {
 	return validation.For(f,
 		rule.Field(&f.Name, rule.Required, rule.Max(120)),
+		rule.Field(&f.Description, rule.Max(1000)),
 		rule.Field(&f.BillingPeriod, rule.Required, rule.In("monthly", "quarterly", "semiannual", "annual")),
 		rule.Field(&f.MaxProfiles, rule.Required, rule.Min(1), rule.Max(100)),
 		rule.Field(&f.GracePeriodDays, rule.Required, rule.Min(0), rule.Max(30)),
@@ -88,6 +92,10 @@ func Store(r *web.Request) *web.Response {
 		Amount:          form.Amount,
 		Currency:        "MMK",
 		IsActive:        form.IsActive,
+		Description:     strings.TrimSpace(form.Description),
+		IsVisible:       form.IsVisible,
+		EffectiveAt:     timePtr(time.Now()),
+		Version:         1,
 	}
 	if err := model.Create(r, &plan); err != nil {
 		return web.Fail(err)
@@ -100,7 +108,7 @@ func Update(r *web.Request) *web.Response {
 	if err := auth.Authorize(r, models.ManagePlans()); err != nil {
 		return web.Fail(err)
 	}
-	plan, err := model.FromRoute[models.SubscriptionPlan](r)
+	plan, err := model.FromRoute[models.SubscriptionPlan](r, "plan")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -116,6 +124,7 @@ func Update(r *web.Request) *web.Response {
 	}
 
 	plan.Name = strings.TrimSpace(form.Name)
+	plan.Description = strings.TrimSpace(form.Description)
 	plan.BillingPeriod = period
 	plan.DurationMonths = durationMonths
 	plan.MaxProfiles = form.MaxProfiles
@@ -124,6 +133,9 @@ func Update(r *web.Request) *web.Response {
 	plan.Amount = form.Amount
 	plan.Currency = "MMK"
 	plan.IsActive = form.IsActive
+	plan.IsVisible = form.IsVisible
+	plan.EffectiveAt = timePtr(time.Now())
+	plan.Version++
 	if err := model.Save(r, &plan); err != nil {
 		return web.Fail(err)
 	}
@@ -171,11 +183,13 @@ func listValues(raw string, allowed map[string]bool) ([]string, error) {
 	return clean, nil
 }
 
+func timePtr(value time.Time) *time.Time { return &value }
+
 func Destroy(r *web.Request) *web.Response {
 	if err := auth.Authorize(r, models.ManagePlans()); err != nil {
 		return web.Fail(err)
 	}
-	plan, err := model.FromRoute[models.SubscriptionPlan](r)
+	plan, err := model.FromRoute[models.SubscriptionPlan](r, "plan")
 	if err != nil {
 		return web.Fail(err)
 	}

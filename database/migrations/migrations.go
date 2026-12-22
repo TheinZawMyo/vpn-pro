@@ -21,4 +21,6 @@ var All = []db.Migration{
 	{Name: "2026_12_22_000005_add_profile_lifecycle_and_limit_requests", Run: addProfileLifecycleAndLimitRequests},
 	{Name: "2026_12_22_000006_create_vpn_nodes_table", Run: createVPNNodesTable},
 	{Name: "2026_12_22_000007_create_payments_table", Run: createPaymentsTable},
+	{Name: "2026_12_22_000008_add_plan_presentation_and_customer_controls", Run: addPlanPresentationAndCustomerControls},
+	{Name: "2026_12_22_000009_create_subscription_admin_events", Run: createSubscriptionAdminEvents},
 }
