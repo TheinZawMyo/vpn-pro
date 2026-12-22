@@ -1,0 +1,7 @@
+import { Form, Head, Link } from '@inertiajs/react';
+
+interface Props { flash?: { status?: string } }
+
+export default function ForgotPassword({ flash }: Props) {
+    return <main className="flex min-h-screen items-center justify-center bg-slate-50 px-5 py-12 text-slate-900"><Head title="Reset password · Outline VPN" /><section className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm"><p className="text-sm font-semibold text-emerald-800">Outline VPN</p><h1 className="mt-6 text-2xl font-semibold">Reset your password</h1><p className="mt-2 text-sm text-slate-500">Enter your account email and we’ll send a reset link if it matches an account.</p>{flash?.status && <p role="status" className="mt-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">{flash.status}</p>}<Form action="/forgot-password" method="post" className="mt-6 space-y-4">{({ errors, processing }) => <><label className="block text-sm font-medium">Email address<input name="email" type="email" autoComplete="email" required className="mt-2 h-11 w-full rounded-lg border border-slate-200 px-3" />{errors.email && <span className="mt-1 block text-xs text-red-600">{errors.email}</span>}</label><button disabled={processing} className="h-11 w-full rounded-lg bg-emerald-700 font-medium text-white disabled:opacity-60">Send reset link</button></>}</Form><Link href="/login" className="mt-6 block text-center text-sm text-emerald-800">Back to sign in</Link></section></main>;
+}
