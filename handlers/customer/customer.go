@@ -76,8 +76,10 @@ func Dashboard(r *web.Request) *web.Response {
 	var allowedProtocols, allowedRegions []string
 	var regionNodes []models.VPNNode
 	if currentSubscription != nil {
-		if contains(currentSubscription.Entitlements.V.AllowedProtocols, "outline") {
-			allowedProtocols = []string{"outline"}
+		for _, protocol := range []string{"outline", "wireguard"} {
+			if contains(currentSubscription.Entitlements.V.AllowedProtocols, protocol) {
+				allowedProtocols = append(allowedProtocols, protocol)
+			}
 		}
 		allowedRegions = currentSubscription.Entitlements.V.AllowedRegions
 		nodes, err := model.Query[models.VPNNode]().OrderBy("region_code").OrderBy("id").Get(r)
@@ -90,6 +92,10 @@ func Dashboard(r *web.Request) *web.Response {
 			}
 			regionNodes = append(regionNodes, node)
 		}
+	}
+	announcements, err := model.Query[models.Announcement]().WhereEq("status", "published").WhereLe("starts_at", now).WhereRaw("(ends_at IS NULL OR ends_at > ?)", now).OrderByDesc("id").Get(r)
+	if err != nil {
+		return web.Fail(err)
 	}
 
 	return inertia.Render("Customer/Dashboard", inertia.Props{
@@ -106,6 +112,7 @@ func Dashboard(r *web.Request) *web.Response {
 		"plans":             plans,
 		"payments":          paymentHistory,
 		"paymentRequestKey": paymentKey,
+		"announcements":     announcements,
 	})
 }
 

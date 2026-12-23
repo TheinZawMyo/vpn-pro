@@ -23,4 +23,11 @@ var All = []db.Migration{
 	{Name: "2026_12_22_000007_create_payments_table", Run: createPaymentsTable},
 	{Name: "2026_12_22_000008_add_plan_presentation_and_customer_controls", Run: addPlanPresentationAndCustomerControls},
 	{Name: "2026_12_22_000009_create_subscription_admin_events", Run: createSubscriptionAdminEvents},
+	{Name: "2026_12_23_000001_create_support_tickets_table", Run: createSupportTicketsTable},
+	{Name: "2026_12_23_000002_create_support_messages_table", Run: createSupportMessagesTable},
+	{Name: "2026_12_23_000003_create_announcements_table", Run: createAnnouncementsTable},
+	{Name: "2026_12_23_000004_create_audit_logs_table", Run: createAuditLogsTable},
+	{Name: "2026_12_24_000001_add_provider_payment_processing", Run: addProviderPaymentProcessing},
+	{Name: "2026_12_24_000002_add_wireguard_provisioning", Run: addWireGuardProvisioning},
+	{Name: "2026_12_24_000003_make_subscription_event_actor_nullable", Run: makeSubscriptionEventActorNullable},
 }

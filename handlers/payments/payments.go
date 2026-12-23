@@ -3,21 +3,28 @@ package payments
 import (
 	"context"
 	"crypto/rand"
+	"encoding/csv"
 	"encoding/hex"
+	"errors"
 	"fmt"
+	"io"
+	"strconv"
 	"strings"
 	"time"
 
+	"app/actions"
+	"app/jobs"
+	"app/models"
+	"app/provisioning"
 	"go.laravel.com/auth"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
+	"go.laravel.com/queue"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
-
-	"app/models"
 )
 
 type SubmitPayment struct {
@@ -70,15 +77,67 @@ func (f *ReviewPayment) Rules() validation.Rules {
 	)
 }
 
+type PaymentFilters struct {
+	Q            string `json:"q"`
+	Status       string `json:"status"`
+	Method       string `json:"method"`
+	RefundStatus string `json:"refund_status"`
+}
+
 func Index(r *web.Request) *web.Response {
 	if err := auth.Authorize(r, models.ManageSubscriptions()); err != nil {
 		return web.Fail(err)
 	}
-	payments, err := model.Query[models.Payment]().With("customer", "plan").OrderByDesc("id").Get(r)
+	filters, err := r.Query[PaymentFilters]()
 	if err != nil {
 		return web.Fail(err)
 	}
-	return inertia.Render("Admin/Payments/Index", inertia.Props{"payments": payments, "user": models.CurrentUser(r)})
+	query := model.Query[models.Payment]().With("customer", "plan")
+	if filters.Status == models.PaymentInitiated || filters.Status == models.PaymentPending || filters.Status == models.PaymentPaid || filters.Status == models.PaymentFailed || filters.Status == models.PaymentRefunded || filters.Status == models.PaymentPartiallyRefunded || filters.Status == models.PaymentDisputed {
+		query = query.WhereEq("status", filters.Status)
+	}
+	if filters.Method == "bank_transfer" || filters.Method == "mobile_wallet" || filters.Method == "cash" {
+		query = query.WhereEq("method", filters.Method)
+	}
+	if filters.RefundStatus == "pending" || filters.RefundStatus == "approved" || filters.RefundStatus == "rejected" {
+		query = query.WhereEq("refund_status", filters.RefundStatus)
+	}
+	if q := strings.TrimSpace(filters.Q); q != "" {
+		query = query.WhereRaw("(transaction_reference LIKE ? OR customer_id IN (SELECT id FROM customers WHERE name LIKE ? OR email LIKE ?))", "%"+q+"%", "%"+q+"%", "%"+q+"%")
+	}
+	payments, err := query.OrderByDesc("id").Paginate(r, r.Page(20))
+	if err != nil {
+		return web.Fail(err)
+	}
+	return inertia.Render("Admin/Payments/Index", inertia.Props{"payments": payments.WithQueryString(), "filters": filters, "user": models.CurrentUser(r)})
+}
+
+func Export(r *web.Request) *web.Response {
+	if err := auth.Authorize(r, models.ManageSubscriptions()); err != nil {
+		return web.Fail(err)
+	}
+
+	payments := model.Query[models.Payment]().OrderBy("id").LazyByID(r, 500)
+	return web.StreamDownload("veilnet-payments.csv", func(w io.Writer) error {
+		rows := csv.NewWriter(w)
+		if err := rows.Write([]string{"payment_id", "customer_id", "plan", "amount", "currency", "method", "transaction_reference", "status", "refund_status", "created_at"}); err != nil {
+			return err
+		}
+		for payment, err := range payments {
+			if err != nil {
+				return err
+			}
+			refundStatus := ""
+			if payment.RefundStatus != nil {
+				refundStatus = *payment.RefundStatus
+			}
+			if err := rows.Write([]string{strconv.FormatInt(payment.ID, 10), strconv.FormatInt(payment.CustomerID, 10), payment.PlanName, strconv.FormatInt(payment.Amount, 10), payment.Currency, payment.Method, payment.TransactionReference, payment.Status, refundStatus, payment.CreatedAt.Format(time.RFC3339)}); err != nil {
+				return err
+			}
+		}
+		rows.Flush()
+		return rows.Error()
+	})
 }
 
 func Receipt(r *web.Request) *web.Response {
@@ -101,7 +160,8 @@ func Receipt(r *web.Request) *web.Response {
 		"id": payment.ID, "plan_name": payment.PlanName, "billing_period": payment.BillingPeriod,
 		"duration_months": payment.DurationMonths, "amount": payment.Amount, "currency": payment.Currency,
 		"method": payment.Method, "transaction_reference": payment.TransactionReference,
-		"status": payment.Status, "reviewed_at": payment.ReviewedAt,
+		"provider": payment.Provider, "merchant_reference": payment.MerchantReference,
+		"status": payment.Status, "paid_at": payment.PaidAt, "reviewed_at": payment.ReviewedAt,
 		"created_at": payment.CreatedAt, "subscription_id": payment.SubscriptionID,
 	}
 	return inertia.Render("Customer/Payments/Receipt", inertia.Props{"payment": receipt, "user": user})
@@ -146,7 +206,7 @@ func Submit(r *web.Request) *web.Response {
 		Entitlements: plan.Entitlements, Amount: plan.Amount, Currency: "MMK",
 		Method: form.Method, TransactionReference: strings.TrimSpace(form.TransactionReference),
 		CustomerNote: optional(form.CustomerNote), Status: models.PaymentPending,
-		IdempotencyKey: form.IdempotencyKey,
+		IdempotencyKey: form.IdempotencyKey, Provider: "manual",
 	}
 	if err := model.Create(r, &payment); err != nil {
 		return web.Fail(err)
@@ -167,45 +227,41 @@ func Review(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	err = db.Transaction(r, func(ctx context.Context) error {
-		locked, err := model.Query[models.Payment]().WhereEq("id", payment.ID).LockForUpdate().First(ctx)
-		if err != nil {
-			return err
-		}
-		if locked.Status != models.PaymentPending {
-			return fmt.Errorf("payment has already been reviewed")
-		}
-		now := date.Now(ctx)
-		adminID := models.CurrentUser(ctx).ID
-		locked.ReviewedBy = &adminID
-		locked.ReviewedAt = &now
-		reason := strings.TrimSpace(form.Reason)
-		locked.ReviewReason = &reason
-		if form.Decision == "reject" {
+	adminID := models.CurrentUser(r).ID
+	reason := strings.TrimSpace(form.Reason)
+	if form.Decision == "reject" {
+		err = db.Transaction(r, func(ctx context.Context) error {
+			locked, err := model.Query[models.Payment]().WhereEq("id", payment.ID).LockForUpdate().First(ctx)
+			if err != nil {
+				return err
+			}
+			if locked.Status != models.PaymentPending {
+				return errAlreadyReviewed
+			}
+			now := date.Now(ctx)
+			locked.ReviewedBy = &adminID
+			locked.ReviewedAt = &now
+			locked.ReviewReason = &reason
 			locked.Status = models.PaymentFailed
-			return model.Save(ctx, &locked)
-		}
-		if locked.Currency != "MMK" {
-			return fmt.Errorf("payment currency is not MMK")
-		}
-		customer, err := model.Query[models.Customer]().WhereEq("id", locked.CustomerID).First(ctx)
-		if err != nil {
-			return err
-		}
-		subscription, err := createSubscription(ctx, customer, locked)
-		if err != nil {
-			return err
-		}
-		locked.Status = models.PaymentPaid
-		locked.SubscriptionID = &subscription.ID
-		return model.Save(ctx, &locked)
-	})
+			if err := model.Save(ctx, &locked); err != nil {
+				return err
+			}
+			return actions.RecordAudit(ctx, &adminID, "payment.rejected", "payment", locked.ID, reason, "")
+		})
+	} else {
+		_, err = actions.ActivatePayment(r, payment.ID, &adminID, reason, "payment.approved")
+	}
 	if err != nil {
+		if errors.Is(err, errAlreadyReviewed) || actions.IsPaymentActivatableError(err) {
+			return web.Invalid("decision", "Payment has already been reviewed.")
+		}
 		return web.Fail(err)
 	}
 	inertia.Flash(r, "status", "Payment review saved.")
 	return web.RedirectRoute("admin.payments.index")
 }
+
+var errAlreadyReviewed = errors.New("payment has already been reviewed")
 
 func RefundRequest(r *web.Request) *web.Response {
 	user := models.CurrentUser(r)
@@ -293,20 +349,17 @@ func ReviewRefund(r *web.Request) *web.Response {
 					return err
 				}
 				for i := range profiles {
-					profile := &profiles[i]
-					if profile.Status != models.ProfileActive && profile.Status != models.ProfileSuspended && profile.Status != models.ProfilePending {
+					if profiles[i].Status != models.ProfileActive && profiles[i].Status != models.ProfileSuspended && profiles[i].Status != models.ProfilePending {
 						continue
 					}
-					from := profile.Status
-					profile.Status = models.ProfileRevoking
-					now := date.Now(ctx)
-					profile.RevocationRequestedAt = &now
-					if err := model.Save(ctx, profile); err != nil {
+					command, err := provisioning.RequestRevocationTx(ctx, profiles[i].ID, &adminID, reason, "profile.refund_revocation_requested")
+					if err != nil {
 						return err
 					}
-					event := models.ProfileEvent{AccessKeyID: profile.ID, ActorUserID: &adminID, Action: "profile.refund_revocation_requested", FromStatus: &from, ToStatus: &profile.Status, Reason: &reason, CreatedAt: now}
-					if err := model.Create(ctx, &event); err != nil {
-						return err
+					if command != nil {
+						if _, err := queue.Dispatch(ctx, jobs.DispatchProvisioningCommand{CommandID: command.CommandID}); err != nil {
+							return err
+						}
 					}
 				}
 			}
@@ -316,38 +369,16 @@ func ReviewRefund(r *web.Request) *web.Response {
 		locked.RefundReviewReason = &reason
 		locked.RefundReviewedBy = &adminID
 		locked.RefundReviewedAt = &now
-		return model.Save(ctx, &locked)
+		if err := model.Save(ctx, &locked); err != nil {
+			return err
+		}
+		return actions.RecordAudit(ctx, &adminID, "refund."+status, "payment", locked.ID, reason, "")
 	})
 	if err != nil {
 		return web.Fail(err)
 	}
 	inertia.Flash(r, "status", "Refund request decision saved. Record approval only after the manual refund transfer is complete.")
 	return web.RedirectRoute("admin.payments.index")
-}
-
-func createSubscription(ctx context.Context, customer models.Customer, payment models.Payment) (models.Subscription, error) {
-	lockedCustomer, err := model.Query[models.Customer]().WhereEq("id", customer.ID).LockForUpdate().First(ctx)
-	if err != nil {
-		return models.Subscription{}, err
-	}
-	customer = lockedCustomer
-	now := date.Now(ctx)
-	startsAt := now
-	active, err := model.Query[models.Subscription]().WhereEq("customer_id", customer.ID).WhereEq("status", models.SubscriptionActive).WhereGt("ends_at", now).OrderByDesc("ends_at").Limit(1).Get(ctx)
-	if err != nil {
-		return models.Subscription{}, err
-	}
-	if len(active) > 0 && active[0].EndsAt != nil {
-		startsAt = *active[0].EndsAt
-	}
-	subscription := models.Subscription{
-		CustomerID: customer.ID, Plan: payment.PlanName, BillingPeriod: payment.BillingPeriod,
-		DurationMonths: payment.DurationMonths, MaxProfiles: payment.MaxProfiles,
-		GracePeriodDays: payment.GracePeriodDays, Entitlements: payment.Entitlements,
-		Amount: payment.Amount, Currency: "MMK", Status: models.SubscriptionActive,
-		StartsAt: startsAt, EndsAt: timePointer(startsAt.AddDate(0, int(payment.DurationMonths), 0)),
-	}
-	return subscription, model.Create(ctx, &subscription)
 }
 
 func Key() (string, error) {

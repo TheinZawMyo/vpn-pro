@@ -21,6 +21,7 @@ type AccessKey struct {
 	OutlineKeyID          string     `json:"-"`
 	AccessURL             string     `json:"-"`
 	BytesUsed             int64      `json:"bytes_used" db:",default"`
+	ProvisionedAt         *time.Time `json:"provisioned_at"`
 	LastConfigRetrievedAt *time.Time `json:"last_config_retrieved_at"`
 	LastActivityAt        *time.Time `json:"last_activity_at"`
 	RevocationRequestedAt *time.Time `json:"revocation_requested_at"`

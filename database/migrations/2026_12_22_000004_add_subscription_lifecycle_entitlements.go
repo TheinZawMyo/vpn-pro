@@ -4,11 +4,24 @@ import (
 	"context"
 
 	"go.laravel.com/db"
-	"go.laravel.com/model"
 	"go.laravel.com/schema"
 
 	"app/models"
 )
+
+type subscriptionPlanLifecycleRow struct {
+	ID           int64
+	Name         string
+	Duration     int64 `db:"duration_months"`
+	GraceDays    int64 `db:"grace_period_days"`
+	Entitlements db.JSON[models.PlanEntitlements]
+}
+
+type subscriptionLifecycleRow struct {
+	ID       int64
+	Plan     string
+	Duration int64 `db:"duration_months"`
+}
 
 func addSubscriptionLifecycleEntitlements(ctx context.Context) error {
 	if err := schema.Alter(ctx, "subscription_plans", func(table *schema.Blueprint) {
@@ -29,34 +42,38 @@ func addSubscriptionLifecycleEntitlements(ctx context.Context) error {
 		return err
 	}
 
-	plans, err := model.Query[models.SubscriptionPlan]().Get(ctx)
+	plans, err := db.Table("subscription_plans").Select("id", "name", "duration_months", "grace_period_days", "entitlements").Get[subscriptionPlanLifecycleRow](ctx)
 	if err != nil {
 		return err
 	}
 	for i := range plans {
-		plans[i].BillingPeriod = periodForDuration(plans[i].DurationMonths)
+		period := periodForDuration(plans[i].Duration)
 		if len(plans[i].Entitlements.V.AllowedProtocols) == 0 {
-			plans[i].Entitlements.V = models.DefaultPlanEntitlements()
+			plans[i].Entitlements = db.JSON[models.PlanEntitlements]{V: models.DefaultPlanEntitlements()}
 		}
-		if err := model.Save(ctx, &plans[i]); err != nil {
+		if _, err := db.Table("subscription_plans").WhereEq("id", plans[i].ID).Update(ctx, db.Values{
+			"billing_period": period,
+			"entitlements":   plans[i].Entitlements,
+		}); err != nil {
 			return err
 		}
 	}
 
-	subscriptions, err := model.Query[models.Subscription]().Get(ctx)
+	subscriptions, err := db.Table("subscriptions").Select("id", "plan", "duration_months").Get[subscriptionLifecycleRow](ctx)
 	if err != nil {
 		return err
 	}
 	for i := range subscriptions {
-		subscriptions[i].BillingPeriod = periodForDuration(subscriptions[i].DurationMonths)
+		period := periodForDuration(subscriptions[i].Duration)
+		values := db.Values{"billing_period": period}
 		for _, plan := range plans {
-			if plan.Name == subscriptions[i].Plan && plan.DurationMonths == subscriptions[i].DurationMonths {
-				subscriptions[i].Entitlements = plan.Entitlements
-				subscriptions[i].GracePeriodDays = plan.GracePeriodDays
+			if plan.Name == subscriptions[i].Plan && plan.Duration == subscriptions[i].Duration {
+				values["entitlements"] = plan.Entitlements
+				values["grace_period_days"] = plan.GraceDays
 				break
 			}
 		}
-		if err := model.Save(ctx, &subscriptions[i]); err != nil {
+		if _, err := db.Table("subscriptions").WhereEq("id", subscriptions[i].ID).Update(ctx, values); err != nil {
 			return err
 		}
 	}

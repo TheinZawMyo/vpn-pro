@@ -1,6 +1,7 @@
 package welcome
 
 import (
+	laravel "go.laravel.com"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
 	"go.laravel.com/validation"
@@ -26,9 +27,10 @@ func Show(r *web.Request) *web.Response {
 		locale = user.Locale
 	}
 	return inertia.Render("Welcome", inertia.Props{
-		"plans":  plans,
-		"user":   models.CurrentUser(r),
-		"locale": locale,
+		"plans":          plans,
+		"user":           models.CurrentUser(r),
+		"locale":         locale,
+		"laravelVersion": laravel.Version,
 	})
 }
 

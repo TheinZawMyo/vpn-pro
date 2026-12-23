@@ -25,6 +25,11 @@ type Payment struct {
 	TransactionReference string                    `json:"transaction_reference"`
 	CustomerNote         *string                   `json:"customer_note"`
 	Status               string                    `json:"status"`
+	Provider             string                    `json:"provider"`
+	MerchantReference    *string                   `json:"merchant_reference"`
+	ProviderPaymentID    *string                   `json:"provider_payment_id"`
+	PaidAt               *time.Time                `json:"paid_at"`
+	FailureReason        *string                   `json:"failure_reason"`
 	ReviewReason         *string                   `json:"review_reason"`
 	RefundStatus         *string                   `json:"refund_status"`
 	RefundRequestReason  *string                   `json:"refund_request_reason"`

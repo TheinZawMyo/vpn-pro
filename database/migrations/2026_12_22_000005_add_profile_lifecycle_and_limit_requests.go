@@ -2,11 +2,10 @@ package migrations
 
 import (
 	"context"
+	"time"
 
-	"go.laravel.com/model"
+	"go.laravel.com/db"
 	"go.laravel.com/schema"
-
-	"app/models"
 )
 
 func addProfileLifecycleAndLimitRequests(ctx context.Context) error {
@@ -59,16 +58,18 @@ func addProfileLifecycleAndLimitRequests(ctx context.Context) error {
 		return err
 	}
 
-	profiles, err := model.Query[models.AccessKey]().Get(ctx)
+	profiles, err := db.Table("access_keys").Select("id", "revoked_at").Get[struct {
+		ID        int64
+		RevokedAt *time.Time `db:"revoked_at"`
+	}](ctx)
 	if err != nil {
 		return err
 	}
-	for i := range profiles {
-		if profiles[i].RevokedAt != nil {
-			profiles[i].Status = models.ProfileRevoked
-		}
-		if err := model.Save(ctx, &profiles[i]); err != nil {
-			return err
+	for _, profile := range profiles {
+		if profile.RevokedAt != nil {
+			if _, err := db.Table("access_keys").WhereEq("id", profile.ID).Update(ctx, db.Values{"status": "revoked"}); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

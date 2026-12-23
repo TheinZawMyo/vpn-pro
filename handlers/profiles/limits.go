@@ -90,22 +90,34 @@ func RequestLimit(r *web.Request) *web.Response {
 	return web.RedirectRoute("dashboard")
 }
 
+type LimitRequestFilters struct {
+	Status string `json:"status"`
+}
+
 func LimitRequests(r *web.Request) *web.Response {
 	if err := auth.Authorize(r, models.ManageProfiles()); err != nil {
 		return web.Fail(err)
 	}
-	requests, err := model.Query[models.ProfileLimitRequest]().With("customer", "subscription").OrderByDesc("id").Get(r)
+	filters, err := r.Query[LimitRequestFilters]()
 	if err != nil {
 		return web.Fail(err)
 	}
-	return inertia.Render("Admin/ProfileLimitRequests/Index", inertia.Props{"requests": requests, "user": models.CurrentUser(r)})
+	query := model.Query[models.ProfileLimitRequest]().With("customer", "subscription")
+	if filters.Status == "pending" || filters.Status == "approved" || filters.Status == "rejected" {
+		query = query.WhereEq("status", filters.Status)
+	}
+	requests, err := query.OrderByDesc("id").Paginate(r, r.Page(20))
+	if err != nil {
+		return web.Fail(err)
+	}
+	return inertia.Render("Admin/ProfileLimitRequests/Index", inertia.Props{"requests": requests.WithQueryString(), "filters": filters, "user": models.CurrentUser(r)})
 }
 
 func ReviewLimit(r *web.Request) *web.Response {
 	if err := auth.Authorize(r, models.ManageProfiles()); err != nil {
 		return web.Fail(err)
 	}
-	request, err := model.FromRoute[models.ProfileLimitRequest](r)
+	request, err := model.FromRoute[models.ProfileLimitRequest](r, "request")
 	if err != nil {
 		return web.Fail(err)
 	}

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strings"
 
+	"app/actions"
+	"app/models"
 	"go.laravel.com/auth"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
@@ -12,8 +14,6 @@ import (
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
-
-	"app/models"
 )
 
 type Search struct {
@@ -58,11 +58,11 @@ func Index(r *web.Request) *web.Response {
 		}
 		query = query.WhereIn("user_id", users.Select("id"))
 	}
-	rows, err := query.Limit(200).Get(r)
+	rows, err := query.Paginate(r, r.Page(20))
 	if err != nil {
 		return web.Fail(err)
 	}
-	return inertia.Render("Admin/Customers/Index", inertia.Props{"customers": rows, "filters": f, "user": models.CurrentUser(r)})
+	return inertia.Render("Admin/Customers/Index", inertia.Props{"customers": rows.WithQueryString(), "filters": f, "user": models.CurrentUser(r)})
 }
 
 func Show(r *web.Request) *web.Response {
@@ -137,6 +137,13 @@ func Suspension(r *web.Request) *web.Response {
 	if err := model.Save(r, &user); err != nil {
 		return web.Fail(err)
 	}
+	status := "suspended"
+	if user.SuspendedAt == nil {
+		status = "unsuspended"
+	}
+	if err := actions.RecordAudit(r, &actor.ID, "customer."+status, "customer", c.ID, f.Reason, "user_id="+fmt.Sprint(user.ID)); err != nil {
+		return web.Fail(err)
+	}
 	return web.RedirectRoute("admin.customers.show", c.ID)
 }
 
@@ -162,6 +169,10 @@ func RevokeSessions(r *web.Request) *web.Response {
 	if err := model.Save(r, &user); err != nil {
 		return web.Fail(err)
 	}
+	actor := models.CurrentUser(r).ID
+	if err := actions.RecordAudit(r, &actor, "customer.sessions_revoked", "customer", c.ID, "", "user_id="+fmt.Sprint(user.ID)); err != nil {
+		return web.Fail(err)
+	}
 	return web.RedirectRoute("admin.customers.show", c.ID)
 }
 
@@ -183,6 +194,10 @@ func AddNote(r *web.Request) *web.Response {
 	}
 	c.Notes = &entry
 	if err := model.Save(r, &c); err != nil {
+		return web.Fail(err)
+	}
+	actor := models.CurrentUser(r).ID
+	if err := actions.RecordAudit(r, &actor, "customer.note_added", "customer", c.ID, strings.TrimSpace(f.Note), "internal note"); err != nil {
 		return web.Fail(err)
 	}
 	return web.RedirectRoute("admin.customers.show", c.ID)

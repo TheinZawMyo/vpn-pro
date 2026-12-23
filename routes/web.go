@@ -21,6 +21,7 @@ import (
 	"app/handlers/registrations"
 	"app/handlers/sessions"
 	"app/handlers/subscriptions"
+	"app/handlers/support"
 	"app/handlers/welcome"
 )
 
@@ -41,6 +42,9 @@ func Web(route *routing.Router, cfg *config.Config) {
 	})
 
 	route.Get("/dashboard", customer.Dashboard).Middleware(auth.Authenticate{}).Name("dashboard")
+	route.Get("/support", support.CustomerIndex).Middleware(auth.Authenticate{}).Name("support.index")
+	route.Post("/support", support.CustomerStore).Middleware(auth.Authenticate{}).Name("support.store")
+	route.Post("/support/{ticket}/messages", support.CustomerReply).Middleware(auth.Authenticate{}).Name("support.messages.store")
 	route.Get("/dashboard/guide", customer.Guide).Middleware(auth.Authenticate{}).Name("dashboard.guide")
 	route.Post("/dashboard/subscription/cancellation", customer.CancelSubscription).Middleware(auth.Authenticate{}).Name("dashboard.subscription.cancel")
 	route.Post("/dashboard/profiles", profiles.Store).Middleware(auth.Authenticate{}).Name("dashboard.profiles.store")
@@ -49,6 +53,7 @@ func Web(route *routing.Router, cfg *config.Config) {
 	route.Get("/dashboard/profiles/{profile}/config", profiles.Config).Middleware(auth.Authenticate{}).Name("dashboard.profiles.config")
 	route.Post("/dashboard/profile-limit-requests", profiles.RequestLimit).Middleware(auth.Authenticate{}).Name("dashboard.profile-limit-requests.store")
 	route.Post("/payments", payments.Submit).Middleware(auth.Authenticate{}).Name("payments.store")
+	route.Post("/payments/provider", payments.Checkout).Middleware(auth.Authenticate{}).Name("payments.provider")
 	route.Get("/payments/{payment}/receipt", payments.Receipt).Middleware(auth.Authenticate{}).Name("payments.receipt")
 	route.Post("/payments/{payment}/refund", payments.RefundRequest).Middleware(auth.Authenticate{}).Name("payments.refund.store")
 	route.Get("/account/settings", account.Edit).Middleware(auth.Authenticate{}).Name("account.edit")
@@ -85,6 +90,15 @@ func Web(route *routing.Router, cfg *config.Config) {
 	admin.Post("/nodes", nodes.Store).Name("nodes.store")
 	admin.Put("/nodes/{node}", nodes.Update).Name("nodes.update")
 	admin.Get("/payments", payments.Index).Name("payments.index")
+	admin.Get("/support", support.AdminIndex).Name("support.index")
+	admin.Put("/support/{ticket}", support.AdminUpdate).Name("support.update")
+	admin.Post("/support/{ticket}/messages", support.AdminReply).Name("support.messages.store")
+	admin.Get("/announcements", support.Announcements).Name("announcements.index")
+	admin.Post("/announcements", support.AnnouncementStore).Name("announcements.store")
+	admin.Put("/announcements/{announcement}", support.AnnouncementPublish).Name("announcements.publish")
+	admin.Get("/audit", support.AuditIndex).Name("audit.index")
+	admin.Get("/audit/export", support.AuditExport).Name("audit.export")
+	admin.Get("/payments/export", payments.Export).Name("payments.export")
 	admin.Put("/payments/{payment}", payments.Review).Name("payments.review")
 	admin.Put("/payments/{payment}/refund", payments.ReviewRefund).Name("payments.refund.review")
 

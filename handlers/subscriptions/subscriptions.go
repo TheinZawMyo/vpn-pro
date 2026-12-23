@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"app/actions"
 	"app/models"
 	"go.laravel.com/auth"
 	"go.laravel.com/date"
@@ -89,7 +90,7 @@ func Index(r *web.Request) *web.Response {
 	if f.Reseller != "" {
 		q = q.WhereEq("customer_id", toInt(f.Reseller))
 	}
-	subs, err := q.Limit(500).Get(r)
+	subs, err := q.Paginate(r, r.Page(20))
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -105,7 +106,7 @@ func Index(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	return inertia.Render("Subscriptions/Index", inertia.Props{"subscriptions": subs, "customers": customers, "plans": plans, "events": events, "filters": f, "can_create_manual": models.CurrentUser(r).Role == models.RolePlatformOwner || models.CurrentUser(r).Role == models.RoleSuperAdmin, "user": models.CurrentUser(r)})
+	return inertia.Render("Subscriptions/Index", inertia.Props{"subscriptions": subs.WithQueryString(), "customers": customers, "plans": plans, "events": events, "filters": f, "can_create_manual": models.CurrentUser(r).Role == models.RolePlatformOwner || models.CurrentUser(r).Role == models.RoleSuperAdmin, "user": models.CurrentUser(r)})
 }
 
 func Manual(r *web.Request) *web.Response {
@@ -253,8 +254,11 @@ func Bulk(r *web.Request) *web.Response {
 			if err := model.Save(ctx, &s); err != nil {
 				return err
 			}
-			event := models.SubscriptionAdminEvent{SubscriptionID: s.ID, ActorUserID: actor.ID, Action: "bulk_" + f.Action, Reason: f.Reason, Details: before + " -> " + string(s.Status)}
+			event := models.SubscriptionAdminEvent{SubscriptionID: s.ID, ActorUserID: &actor.ID, Action: "bulk_" + f.Action, Reason: f.Reason, Details: before + " -> " + string(s.Status)}
 			if err := model.Create(ctx, &event); err != nil {
+				return err
+			}
+			if err := actions.RecordAudit(ctx, &actor.ID, "bulk_"+f.Action, "subscription", s.ID, f.Reason, before+" -> "+string(s.Status)); err != nil {
 				return err
 			}
 		}
@@ -268,8 +272,11 @@ func Bulk(r *web.Request) *web.Response {
 
 func Destroy(r *web.Request) *web.Response { return Action(r) }
 func audit(ctx context.Context, actorID int64, s models.Subscription, action, reason, details string) error {
-	e := models.SubscriptionAdminEvent{SubscriptionID: s.ID, ActorUserID: actorID, Action: action, Reason: strings.TrimSpace(reason), Details: details}
-	return model.Create(ctx, &e)
+	e := models.SubscriptionAdminEvent{SubscriptionID: s.ID, ActorUserID: &actorID, Action: action, Reason: strings.TrimSpace(reason), Details: details}
+	if err := model.Create(ctx, &e); err != nil {
+		return err
+	}
+	return actions.RecordAudit(ctx, &actorID, action, "subscription", s.ID, strings.TrimSpace(reason), details)
 }
 func ptr(t time.Time) *time.Time { return &t }
 func toInt(v string) int64       { n, _ := strconv.ParseInt(v, 10, 64); return n }

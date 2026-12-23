@@ -7,18 +7,23 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net"
+	"strconv"
 	"strings"
 
+	"app/actions"
+	"app/jobs"
+	"app/models"
+	"app/provisioning"
 	"go.laravel.com/auth"
 	"go.laravel.com/date"
 	"go.laravel.com/db"
 	"go.laravel.com/inertia"
 	"go.laravel.com/model"
+	"go.laravel.com/queue"
 	"go.laravel.com/validation"
 	"go.laravel.com/validation/rule"
 	"go.laravel.com/web"
-
-	"app/models"
 )
 
 var (
@@ -28,6 +33,8 @@ var (
 	errProtocolNotAllowed     = errors.New("protocol is not allowed")
 	errRegionNotAllowed       = errors.New("region is not allowed")
 	errInvalidPublicKey       = errors.New("invalid WireGuard public key")
+	errDuplicatePublicKey     = errors.New("WireGuard public key is already registered")
+	errProfileRequestOwner    = errors.New("profile idempotency key belongs to another customer")
 )
 
 type CreateProfile struct {
@@ -85,8 +92,10 @@ func Store(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	if form.Protocol != "outline" {
-		return web.Invalid("protocol", "This protocol is not available until node provisioning is connected.")
+	form.Protocol = strings.ToLower(strings.TrimSpace(form.Protocol))
+	form.PublicKey = strings.TrimSpace(form.PublicKey)
+	if form.Protocol == "openvpn" {
+		return web.Invalid("protocol", "This protocol is not available.")
 	}
 	if form.Protocol == "wireguard" && !validPublicKey(form.PublicKey) {
 		return web.Invalid("public_key", "Enter a valid WireGuard public key. The private key must stay on your device.")
@@ -112,6 +121,12 @@ func Store(r *web.Request) *web.Response {
 			return web.Invalid("region_code", "This region is not included in your subscription.")
 		case errors.Is(err, errNoNodeCapacity):
 			return web.Invalid("region_code", "No healthy server currently has capacity in this region. Choose another region or try later.")
+		case errors.Is(err, provisioning.ErrTunnelPoolUnavailable):
+			return web.Invalid("region_code", "No tunnel address is available on a server in this region. Choose another region or try later.")
+		case errors.Is(err, errDuplicatePublicKey):
+			return web.Invalid("public_key", "This WireGuard public key is already registered. Generate a new key pair on your device and try again.")
+		case errors.Is(err, errProfileRequestOwner):
+			return web.Abort(404)
 		default:
 			return web.Fail(err)
 		}
@@ -164,14 +179,15 @@ func Revoke(r *web.Request) *web.Response {
 	if profile.Status == models.ProfileRevoked || profile.Status == models.ProfileRevoking {
 		return web.RedirectRoute("dashboard")
 	}
-	from := profile.Status
-	profile.Status = models.ProfileRevoking
-	now := date.Now(r)
-	profile.RevocationRequestedAt = &now
-	if err := model.Save(r, &profile); err != nil {
-		return web.Fail(err)
-	}
-	if err := recordEvent(r, profile.ID, user.ID, "profile.revocation_requested", from, profile.Status, "Customer requested revocation"); err != nil {
+	actorID := user.ID
+	err = db.Transaction(r, func(ctx context.Context) error {
+		command, err := provisioning.RequestRevocationTx(ctx, profile.ID, &actorID, "Customer requested revocation", "profile.revocation_requested")
+		if err != nil {
+			return err
+		}
+		return dispatchProvisioningCommand(ctx, command)
+	})
+	if err != nil {
 		return web.Fail(err)
 	}
 	inertia.Flash(r, "status", "Profile revocation requested. Operations will confirm node removal before marking it revoked.")
@@ -180,23 +196,122 @@ func Revoke(r *web.Request) *web.Response {
 
 func Config(r *web.Request) *web.Response {
 	user := models.CurrentUser(r)
+	if user.Role != models.RoleCustomer {
+		return web.Abort(404)
+	}
 	profile, err := ownedProfile(r, user.ID)
 	if err != nil {
 		return web.Fail(err)
 	}
-	if profile.Status != models.ProfileActive || profile.AccessURL == "" {
+	if profile.Status != models.ProfileActive {
 		return web.Abort(404)
 	}
 	now := date.Now(r)
+	allowed, err := actions.HasActiveEntitlement(r, profile.CustomerID, profile.Protocol, profile.RegionCode, now)
+	if err != nil {
+		return web.Fail(err)
+	}
+	if !allowed {
+		return web.Abort(404)
+	}
+	var payload map[string]any
+	switch profile.Protocol {
+	case "outline":
+		if strings.TrimSpace(profile.AccessURL) == "" {
+			return web.Abort(404)
+		}
+		payload = map[string]any{"protocol": "outline", "config": profile.AccessURL}
+	case "wireguard":
+		payload, err = wireGuardConfig(r, profile)
+		if err != nil {
+			return web.Abort(404)
+		}
+	default:
+		return web.Abort(404)
+	}
 	profile.LastConfigRetrievedAt = &now
 	if err := model.Save(r, &profile); err != nil {
 		return web.Fail(err)
 	}
-	return web.JSON(map[string]string{"config": profile.AccessURL}).
+	return web.JSON(payload).
 		WithHeader("Cache-Control", "no-store, private").
 		WithHeader("Pragma", "no-cache").
 		WithHeader("Referrer-Policy", "no-referrer").
 		WithHeader("X-Content-Type-Options", "nosniff")
+}
+
+func wireGuardConfig(r *web.Request, profile models.AccessKey) (map[string]any, error) {
+	peers, err := model.Query[models.VPNPeer]().
+		WhereEq("access_key_id", profile.ID).
+		WhereEq("status", models.PeerActive).
+		Limit(1).
+		Get(r)
+	if err != nil {
+		return nil, err
+	}
+	if len(peers) == 0 || peers[0].AssignedTunnelIP == nil || peers[0].ClientPublicKey == nil {
+		return nil, fmt.Errorf("active wireguard peer not found")
+	}
+	peer := peers[0]
+	node, err := model.Query[models.VPNNode]().Find(r, peer.NodeID)
+	if err != nil {
+		return nil, err
+	}
+	if node.ServerPublicKey == nil || strings.TrimSpace(*node.ServerPublicKey) == "" || node.TunnelCIDR == nil {
+		return nil, fmt.Errorf("node wireguard metadata is incomplete")
+	}
+	routes := splitList(node.AllowedRoutes, "0.0.0.0/0")
+	address := provisioning.TunnelAddress(*peer.AssignedTunnelIP)
+	return map[string]any{
+		"protocol":          "wireguard",
+		"profile_id":        profile.ID,
+		"profile_name":      profile.Name,
+		"interface_name":    node.InterfaceName,
+		"address":           address,
+		"dns_servers":       splitList(node.DNSServers, "1.1.1.1"),
+		"allowed_routes":    routes,
+		"client_public_key": *peer.ClientPublicKey,
+		"peer": map[string]any{
+			"public_key":           *node.ServerPublicKey,
+			"endpoint":             wireGuardEndpoint(node),
+			"allowed_ips":          routes,
+			"persistent_keepalive": node.PersistentKeepalive,
+		},
+	}, nil
+}
+
+func wireGuardEndpoint(node models.VPNNode) string {
+	endpoint := strings.TrimSpace(node.Endpoint)
+	port := node.ListenPort
+	if port <= 0 {
+		port = 51820
+	}
+	if _, _, err := net.SplitHostPort(endpoint); err == nil {
+		return endpoint
+	}
+	return net.JoinHostPort(strings.Trim(endpoint, "[]"), strconv.FormatInt(port, 10))
+}
+
+func splitList(raw, fallback string) []string {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if value := strings.TrimSpace(part); value != "" {
+			out = append(out, value)
+		}
+	}
+	if len(out) == 0 && fallback != "" {
+		return []string{fallback}
+	}
+	return out
+}
+
+func dispatchProvisioningCommand(ctx context.Context, command *models.ProvisioningCommand) error {
+	if command == nil {
+		return nil
+	}
+	_, err := queue.Dispatch(ctx, jobs.DispatchProvisioningCommand{CommandID: command.CommandID})
+	return err
 }
 
 func AdminIndex(r *web.Request) *web.Response {
@@ -220,15 +335,16 @@ func AdminIndex(r *web.Request) *web.Response {
 	if filters.CustomerEmail != "" {
 		customer, err := model.Query[models.Customer]().WhereEq("email", strings.ToLower(filters.CustomerEmail)).First(r)
 		if err != nil {
-			return inertia.Render("Admin/Profiles/Index", inertia.Props{"profiles": []models.AccessKey{}, "filters": filters, "user": models.CurrentUser(r)})
+			query = query.WhereEq("id", int64(0))
+		} else {
+			query = query.WhereEq("customer_id", customer.ID)
 		}
-		query = query.WhereEq("customer_id", customer.ID)
 	}
-	profiles, err := query.Get(r)
+	profiles, err := query.Paginate(r, r.Page(20))
 	if err != nil {
 		return web.Fail(err)
 	}
-	return inertia.Render("Admin/Profiles/Index", inertia.Props{"profiles": profiles, "filters": filters, "user": models.CurrentUser(r)})
+	return inertia.Render("Admin/Profiles/Index", inertia.Props{"profiles": profiles.WithQueryString(), "filters": filters, "user": models.CurrentUser(r)})
 }
 
 type ProfileFilters struct {
@@ -242,7 +358,7 @@ func AdminUpdate(r *web.Request) *web.Response {
 	if err := auth.Authorize(r, models.ManageProfiles()); err != nil {
 		return web.Fail(err)
 	}
-	profile, err := model.FromRoute[models.AccessKey](r)
+	profile, err := model.FromRoute[models.AccessKey](r, "profile")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -250,19 +366,49 @@ func AdminUpdate(r *web.Request) *web.Response {
 	if err != nil {
 		return web.Fail(err)
 	}
-	outlineKeyID := profile.OutlineKeyID
-	if form.OutlineKeyID != "" {
-		outlineKeyID = strings.TrimSpace(form.OutlineKeyID)
+	if form.Status == models.ProfileActive && profile.Protocol != "outline" && profile.Status != models.ProfileActive {
+		return web.Invalid("status", "WireGuard profiles become active only after the node agent confirms provisioning.")
 	}
-	if form.Status == models.ProfileActive && profile.Protocol != "outline" {
-		return web.Invalid("status", "This protocol requires node-agent provisioning, which is not available yet.")
-	}
-	if form.Status == models.ProfileActive && profile.Protocol == "outline" && (form.AccessURL == "" && profile.AccessURL == "" || outlineKeyID == "" || strings.HasPrefix(outlineKeyID, "pending-")) {
-		return web.Invalid("access_url", "Enter the provisioned Outline key ID and access URL before marking the profile active.")
+	if profile.Protocol == "wireguard" && (form.Status == models.ProfileRevoked || form.Status == models.ProfileFailed) && profile.Status != form.Status {
+		return web.Invalid("status", "WireGuard profiles are marked revoked or failed only after the node agent confirms peer removal or provisioning failure.")
 	}
 	from := profile.Status
 	if !validTransition(from, form.Status) {
 		return web.Invalid("status", "That profile status transition is not allowed.")
+	}
+	outlineKeyID := profile.OutlineKeyID
+	if form.OutlineKeyID != "" {
+		outlineKeyID = strings.TrimSpace(form.OutlineKeyID)
+	}
+	if form.Status == models.ProfileActive && profile.Protocol == "outline" && (form.AccessURL == "" && profile.AccessURL == "" || outlineKeyID == "" || strings.HasPrefix(outlineKeyID, "pending-")) {
+		return web.Invalid("access_url", "Enter the provisioned Outline key ID and access URL before marking the profile active.")
+	}
+	actorID := models.CurrentUser(r).ID
+	reason := strings.TrimSpace(form.Reason)
+	if profile.Protocol == "wireguard" && form.Status == models.ProfileRevoking && from != models.ProfileRevoking {
+		err = db.Transaction(r, func(ctx context.Context) error {
+			command, err := provisioning.RequestRevocationTx(ctx, profile.ID, &actorID, reason, "profile.admin_revocation_requested")
+			if err != nil {
+				return err
+			}
+			locked, err := model.Query[models.AccessKey]().WhereEq("id", profile.ID).LockForUpdate().First(ctx)
+			if err != nil {
+				return err
+			}
+			locked.Name = strings.TrimSpace(form.Name)
+			if err := model.Save(ctx, &locked); err != nil {
+				return err
+			}
+			if err := actions.RecordAudit(ctx, &actorID, "profile.admin_updated", "access_key", profile.ID, reason, from+" -> "+models.ProfileRevoking); err != nil {
+				return err
+			}
+			return dispatchProvisioningCommand(ctx, command)
+		})
+		if err != nil {
+			return web.Fail(err)
+		}
+		inertia.Flash(r, "status", "Profile revocation requested. The node agent must confirm peer removal.")
+		return web.RedirectRoute("admin.profiles.index")
 	}
 	profile.Name = strings.TrimSpace(form.Name)
 	profile.Status = form.Status
@@ -281,9 +427,8 @@ func AdminUpdate(r *web.Request) *web.Response {
 		profile.RevokedAt = nil
 		profile.RevocationRequestedAt = nil
 	}
-	actorID := models.CurrentUser(r).ID
 	err = db.Transaction(r, func(ctx context.Context) error {
-		if (profile.Status == models.ProfileRevoked || profile.Status == models.ProfileFailed) && from != models.ProfileRevoked && from != models.ProfileFailed && profile.AssignedNodeID != nil {
+		if profile.Protocol != "wireguard" && (profile.Status == models.ProfileRevoked || profile.Status == models.ProfileFailed) && from != models.ProfileRevoked && from != models.ProfileFailed && profile.AssignedNodeID != nil {
 			node, err := model.Query[models.VPNNode]().WhereEq("node_key", *profile.AssignedNodeID).LockForUpdate().First(ctx)
 			if err != nil {
 				return err
@@ -298,7 +443,10 @@ func AdminUpdate(r *web.Request) *web.Response {
 		if err := model.Save(ctx, &profile); err != nil {
 			return err
 		}
-		return recordEvent(ctx, profile.ID, actorID, "profile.admin_updated", from, profile.Status, form.Reason)
+		if err := recordEvent(ctx, profile.ID, actorID, "profile.admin_updated", from, profile.Status, reason); err != nil {
+			return err
+		}
+		return actions.RecordAudit(ctx, &actorID, "profile.admin_updated", "access_key", profile.ID, reason, from+" -> "+profile.Status)
 	})
 	if err != nil {
 		return web.Fail(err)
@@ -329,7 +477,7 @@ func AdminHistory(r *web.Request) *web.Response {
 	if err := auth.Authorize(r, models.ManageProfiles()); err != nil {
 		return web.Fail(err)
 	}
-	profile, err := model.FromRoute[models.AccessKey](r)
+	profile, err := model.FromRoute[models.AccessKey](r, "profile")
 	if err != nil {
 		return web.Fail(err)
 	}
@@ -372,13 +520,14 @@ func AdminRevokeCustomer(r *web.Request) *web.Response {
 				continue
 			}
 			from := profile.Status
-			profile.Status = models.ProfileRevoking
-			now := date.Now(ctx)
-			profile.RevocationRequestedAt = &now
-			if err := model.Save(ctx, profile); err != nil {
+			command, err := provisioning.RequestRevocationTx(ctx, profile.ID, &actorID, strings.TrimSpace(form.Reason), "profile.bulk_revocation_requested")
+			if err != nil {
 				return err
 			}
-			if err := recordEvent(ctx, profile.ID, actorID, "profile.bulk_revocation_requested", from, profile.Status, strings.TrimSpace(form.Reason)); err != nil {
+			if err := actions.RecordAudit(ctx, &actorID, "profile.bulk_revocation_requested", "access_key", profile.ID, strings.TrimSpace(form.Reason), from+" -> "+models.ProfileRevoking); err != nil {
+				return err
+			}
+			if err := dispatchProvisioningCommand(ctx, command); err != nil {
 				return err
 			}
 		}
@@ -400,127 +549,201 @@ func ownedProfile(r *web.Request, userID int64) (models.AccessKey, error) {
 }
 
 func reserveProfile(r *web.Request, user *models.User, customer models.Customer, form CreateProfile) (models.AccessKey, bool, error) {
-	var reserved models.AccessKey
-	duplicate := false
-	err := db.Transaction(r, func(ctx context.Context) error {
-		prior, err := model.Query[models.AccessKey]().WhereEq("idempotency_key", form.IdempotencyKey).Get(ctx)
-		if err != nil {
-			return err
-		}
-		for _, profile := range prior {
-			if profile.CustomerID != customer.ID {
-				return fmt.Errorf("idempotency key belongs to another customer")
+	const maxAttempts = 5
+	var lastErr error
+	for attempt := 0; attempt < maxAttempts; attempt++ {
+		var reserved models.AccessKey
+		duplicate := false
+		err := db.Transaction(r, func(ctx context.Context) error {
+			prior, err := model.Query[models.AccessKey]().WhereEq("idempotency_key", form.IdempotencyKey).Get(ctx)
+			if err != nil {
+				return err
+			}
+			for _, profile := range prior {
+				if profile.CustomerID != customer.ID {
+					return errProfileRequestOwner
+				}
+				reserved = profile
+				duplicate = true
+				return nil
+			}
+
+			lockedCustomer, err := model.Query[models.Customer]().WhereEq("id", customer.ID).LockForUpdate().First(ctx)
+			if err != nil {
+				return err
+			}
+			customer = lockedCustomer
+
+			subscriptions, err := model.Query[models.Subscription]().
+				WhereEq("customer_id", customer.ID).
+				WhereEq("status", models.SubscriptionActive).
+				OrderByDesc("id").
+				LockForUpdate().
+				Get(ctx)
+			if err != nil {
+				return err
+			}
+			now := date.Now(ctx)
+			var subscription *models.Subscription
+			for i := range subscriptions {
+				candidate := &subscriptions[i]
+				if candidate.StartsAt.After(now) || candidate.EndsAt != nil && candidate.EndsAt.Before(now.AddDate(0, 0, -int(candidate.GracePeriodDays))) {
+					continue
+				}
+				subscription = candidate
+				break
+			}
+			if subscription == nil {
+				return errNoEligibleSubscription
+			}
+			if !hasString(subscription.Entitlements.V.AllowedProtocols, form.Protocol) {
+				return errProtocolNotAllowed
+			}
+			region := strings.ToUpper(strings.TrimSpace(form.RegionCode))
+			if !hasString(subscription.Entitlements.V.AllowedRegions, "*") && !hasString(subscription.Entitlements.V.AllowedRegions, region) {
+				return errRegionNotAllowed
+			}
+			if form.Protocol == "wireguard" {
+				priorPeers, err := model.Query[models.VPNPeer]().
+					WhereEq("client_public_key", form.PublicKey).
+					WhereIn("status", []string{models.PeerReserved, models.PeerActive, models.PeerRevoking}).
+					Limit(1).
+					Get(ctx)
+				if err != nil {
+					return err
+				}
+				if len(priorPeers) > 0 {
+					return errDuplicatePublicKey
+				}
+			}
+			nodes, err := model.Query[models.VPNNode]().
+				WhereEq("protocol", form.Protocol).
+				WhereEq("region_code", region).
+				WhereEq("status", models.NodeHealthy).
+				OrderBy("id").
+				LockForUpdate().
+				Get(ctx)
+			if err != nil {
+				return err
+			}
+			var selectedNode *models.VPNNode
+			for i := range nodes {
+				if nodes[i].Allocated >= nodes[i].Capacity {
+					continue
+				}
+				if form.Protocol == "wireguard" && (nodes[i].TunnelCIDR == nil || nodes[i].ServerPublicKey == nil || strings.TrimSpace(*nodes[i].ServerPublicKey) == "" || strings.TrimSpace(*nodes[i].TunnelCIDR) == "") {
+					continue
+				}
+				if selectedNode == nil || float64(nodes[i].Allocated)/float64(nodes[i].Capacity) < float64(selectedNode.Allocated)/float64(selectedNode.Capacity) {
+					selectedNode = &nodes[i]
+				}
+			}
+			if selectedNode == nil {
+				return errNoNodeCapacity
+			}
+
+			limit := subscription.MaxProfiles
+			if subscription.ProfileLimitOverride != nil {
+				limit = *subscription.ProfileLimitOverride
+			}
+			profiles, err := model.Query[models.AccessKey]().WhereEq("customer_id", customer.ID).Get(ctx)
+			if err != nil {
+				return err
+			}
+			reservedSlots := 0
+			for _, profile := range profiles {
+				if profile.Status != models.ProfileRevoked && profile.Status != models.ProfileFailed {
+					reservedSlots++
+				}
+			}
+			if int64(reservedSlots) >= limit {
+				return errProfileLimitReached
+			}
+
+			placeholder, err := newPlaceholderID()
+			if err != nil {
+				return err
+			}
+			idempotencyKey := form.IdempotencyKey
+			profile := models.AccessKey{
+				CustomerID:     customer.ID,
+				SubscriptionID: &subscription.ID,
+				Name:           strings.TrimSpace(form.Name),
+				Protocol:       form.Protocol,
+				RegionCode:     region,
+				Status:         models.ProfilePending,
+				IdempotencyKey: &idempotencyKey,
+				OutlineKeyID:   placeholder,
+				AccessURL:      "",
+			}
+			if form.Protocol == "wireguard" {
+				publicKey := form.PublicKey
+				profile.PublicKey = &publicKey
+			}
+			profile.AssignedNodeID = &selectedNode.NodeKey
+			selectedNode.Allocated++
+			if err := model.Save(ctx, selectedNode); err != nil {
+				return err
+			}
+			if err := model.Create(ctx, &profile); err != nil {
+				return err
+			}
+			if err := recordEvent(ctx, profile.ID, user.ID, "profile.requested", "", profile.Status, "Customer requested a profile"); err != nil {
+				return err
+			}
+			if form.Protocol == "wireguard" {
+				tunnelIP, err := provisioning.AllocateTunnelIP(ctx, selectedNode)
+				if err != nil {
+					return err
+				}
+				publicKey := form.PublicKey
+				peer := models.VPNPeer{
+					AccessKeyID:      profile.ID,
+					NodeID:           selectedNode.ID,
+					ClientPublicKey:  &publicKey,
+					AssignedTunnelIP: &tunnelIP,
+					Status:           models.PeerReserved,
+				}
+				if err := model.Create(ctx, &peer); err != nil {
+					return err
+				}
+				command, err := provisioning.NewCommand(ctx, &profile, &peer, selectedNode, models.CommandPeerAdd, "peer.add:profile:"+strconv.FormatInt(profile.ID, 10))
+				if err != nil {
+					return err
+				}
+				if err := recordEvent(ctx, profile.ID, user.ID, "profile.provisioning_queued", profile.Status, profile.Status, "Reserved unique tunnel address "+tunnelIP+" and queued signed peer add command"); err != nil {
+					return err
+				}
+				if err := dispatchProvisioningCommand(ctx, &command); err != nil {
+					return err
+				}
 			}
 			reserved = profile
-			duplicate = true
 			return nil
+		})
+		if err == nil {
+			return reserved, duplicate, nil
 		}
-
-		subscriptions, err := model.Query[models.Subscription]().
-			WhereEq("customer_id", customer.ID).
-			WhereEq("status", models.SubscriptionActive).
-			OrderByDesc("id").
-			LockForUpdate().
-			Get(ctx)
-		if err != nil {
-			return err
+		if !db.IsUniqueViolation(err) {
+			return models.AccessKey{}, false, err
 		}
-		now := date.Now(ctx)
-		var subscription *models.Subscription
-		for i := range subscriptions {
-			candidate := &subscriptions[i]
-			if candidate.StartsAt.After(now) || candidate.EndsAt != nil && candidate.EndsAt.Before(now.AddDate(0, 0, -int(candidate.GracePeriodDays))) {
-				continue
-			}
-			subscription = candidate
-			break
+		lastErr = err
+		prior, findErr := model.Query[models.AccessKey]().WhereEq("idempotency_key", form.IdempotencyKey).Limit(1).Get(r)
+		if findErr == nil && len(prior) > 0 && prior[0].CustomerID == customer.ID {
+			return prior[0], true, nil
 		}
-		if subscription == nil {
-			return errNoEligibleSubscription
-		}
-		if !hasString(subscription.Entitlements.V.AllowedProtocols, form.Protocol) {
-			return errProtocolNotAllowed
-		}
-		region := strings.ToUpper(strings.TrimSpace(form.RegionCode))
-		if !hasString(subscription.Entitlements.V.AllowedRegions, "*") && !hasString(subscription.Entitlements.V.AllowedRegions, region) {
-			return errRegionNotAllowed
-		}
-		nodes, err := model.Query[models.VPNNode]().
-			WhereEq("protocol", form.Protocol).
-			WhereEq("region_code", region).
-			WhereEq("status", models.NodeHealthy).
-			OrderBy("allocated").
-			OrderBy("id").
-			LockForUpdate().
-			Get(ctx)
-		if err != nil {
-			return err
-		}
-		var selectedNode *models.VPNNode
-		for i := range nodes {
-			if nodes[i].Allocated >= nodes[i].Capacity {
-				continue
-			}
-			if selectedNode == nil || float64(nodes[i].Allocated)/float64(nodes[i].Capacity) < float64(selectedNode.Allocated)/float64(selectedNode.Capacity) {
-				selectedNode = &nodes[i]
+		if form.Protocol == "wireguard" {
+			peers, findErr := model.Query[models.VPNPeer]().
+				WhereEq("client_public_key", form.PublicKey).
+				WhereIn("status", []string{models.PeerReserved, models.PeerActive, models.PeerRevoking}).
+				Limit(1).
+				Get(r)
+			if findErr == nil && len(peers) > 0 {
+				return models.AccessKey{}, false, errDuplicatePublicKey
 			}
 		}
-		if selectedNode == nil {
-			return errNoNodeCapacity
-		}
-
-		limit := subscription.MaxProfiles
-		if subscription.ProfileLimitOverride != nil {
-			limit = *subscription.ProfileLimitOverride
-		}
-		profiles, err := model.Query[models.AccessKey]().WhereEq("customer_id", customer.ID).Get(ctx)
-		if err != nil {
-			return err
-		}
-		reservedSlots := 0
-		for _, profile := range profiles {
-			if profile.Status != models.ProfileRevoked && profile.Status != models.ProfileFailed {
-				reservedSlots++
-			}
-		}
-		if int64(reservedSlots) >= limit {
-			return errProfileLimitReached
-		}
-
-		placeholder, err := newPlaceholderID()
-		if err != nil {
-			return err
-		}
-		idempotencyKey := form.IdempotencyKey
-		profile := models.AccessKey{
-			CustomerID:     customer.ID,
-			SubscriptionID: &subscription.ID,
-			Name:           strings.TrimSpace(form.Name),
-			Protocol:       form.Protocol,
-			RegionCode:     region,
-			Status:         models.ProfilePending,
-			IdempotencyKey: &idempotencyKey,
-			OutlineKeyID:   placeholder,
-			AccessURL:      "",
-		}
-		if form.PublicKey != "" {
-			profile.PublicKey = &form.PublicKey
-		}
-		profile.AssignedNodeID = &selectedNode.NodeKey
-		selectedNode.Allocated++
-		if err := model.Save(ctx, selectedNode); err != nil {
-			return err
-		}
-		if err := model.Create(ctx, &profile); err != nil {
-			return err
-		}
-		if err := recordEvent(ctx, profile.ID, user.ID, "profile.requested", "", profile.Status, "Customer requested a profile"); err != nil {
-			return err
-		}
-		reserved = profile
-		return nil
-	})
-	return reserved, duplicate, err
+	}
+	return models.AccessKey{}, false, lastErr
 }
 
 func recordEvent(ctx context.Context, profileID, actorID int64, action, from, to, reason string) error {

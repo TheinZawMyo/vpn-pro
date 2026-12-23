@@ -1,6 +1,8 @@
 # WireGuard node connection guide
 
-This guide describes how to add a Linux WireGuard server node to this VPN platform and connect it to the Laravel for Go control plane. It is an implementation guide: the repository currently has profile lifecycle records, but it does not yet have a node model, provisioning agent, command queue, or WireGuard configuration API. Follow the phases below before enabling WireGuard in a customer plan.
+This guide describes the WireGuard node architecture and security requirements. The Laravel for Go control plane now includes the WireGuard node model, signed provisioning command outbox, signed node API (`/api/node/v1/*`), peer allocation, reconciliation, and customer config metadata. The node agent service itself is still not included in this repository and must be implemented and deployed on each VPN node before enabling WireGuard in a production plan.
+
+For current Burmese setup and operations documentation, see `docs/mm/README.md` (especially `docs/mm/wireguard-node-setup.md` and `docs/mm/node-agent-protocol.md`).
 
 ## Target architecture
 
